@@ -141,7 +141,8 @@ def make_all_figures(out_dir, data_dir, configs: dict, focus_configs=("int8_all"
     from .experiments import load_predictions
 
     preds = load_predictions(out_dir)
-    per_image = pd.read_csv(os.path.join(out_dir, "per_image.csv"))
+    # Case IDs are filenames: preserve numeric IDs and significant leading zeros.
+    per_image = pd.read_csv(os.path.join(out_dir, "per_image.csv"), dtype={"name": str})
     summary = pd.read_csv(os.path.join(out_dir, "summary.csv"))
     fig_dir = os.path.join(out_dir, "figures")
     os.makedirs(fig_dir, exist_ok=True)

@@ -1,13 +1,16 @@
-# PyTorch with CUDA (preinstalled on Colab)
+# Install CUDA-enabled PyTorch in the GPU environment first; do not replace it with a CPU build.
+# See README.md for GPU setup and the observed dependency versions.
 torch
 nvidia-modelopt[onnx]
 tensorrt
 onnx
+onnxruntime
 numpy
 pandas
 scipy
 medpy
 einops
+attrs
 omegaconf
 pyyaml
 opencv-python-headless

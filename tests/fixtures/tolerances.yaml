@@ -1,0 +1,17 @@
+# Stage-specific numerical tolerances for native-vs-adapter parity checks.
+# STATUS: NOT FROZEN. Set these on controlled development fixtures (a few training images, never test
+# results) BEFORE any full experiment, then do not change them after seeing test metrics.
+# A null tolerance means "report the statistics but the stage cannot pass".
+gms:
+  encoder_latent: {atol: null, rmse: null}
+  mapper_out:     {atol: null, rmse: null}
+  decoder_score:  {atol: null, rmse: null}
+
+gss:
+  f0:            {atol: 1.0e-5, rmse: 1.0e-6}
+  f1:            {atol: 1.0e-5, rmse: 1.0e-6}
+  f2:            {atol: 1.0e-5, rmse: 1.0e-6}
+  f3:            {atol: 1.0e-5, rmse: 1.0e-6}
+  logits:        {atol: 1.0e-4, rmse: 1.0e-5}
+  raw_rgb_255:   {atol: 1.0e-3, rmse: 1.0e-4}
+  fg_prob_224:   {atol: 1.0e-4, rmse: 1.0e-5}

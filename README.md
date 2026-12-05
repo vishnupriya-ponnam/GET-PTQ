@@ -14,6 +14,20 @@ It runs on the **whole test set** and produces:
 - **Qualitative results**: the input image, true mask, FP32 mask and quantized mask side by side,
   with a difference map and outlines.
 
+## Run GMS or GSS
+
+Open [GMS_GSS_PTQ.ipynb](GMS_GSS_PTQ.ipynb) from the checkout root or use the CLI below. Both use the same config and model adapters. Install CUDA-enabled PyTorch in an NVIDIA GPU environment and run `python -m pip install -r requirements.txt`. [Observed versions](requirements/cluster-observed.txt) document the reference T4 stack.
+
+Copy `configs/reproduce.example.json` to `configs/reproduce.local.json`. Set `model` to `gms` or `gss`, select the dataset, and set paths to your assets. The original split and prepared image/mask pairs belong under `<get_root>/Dataset/<dataset>/`. GMS reads the mapper checkpoint from the upstream GMS config and uses the shared SD-VAE checkpoint. GSS uses the DALL-E decoder and the dataset-specific checkpoint under `checkpoints/gss/<dataset>/`. Use the checkpoint override for a different location. New GSS checkpoints can be trained with the same CLI using `--action train`.
+
+```bash
+python scripts/reproduce.py --config configs/reproduce.local.json --action smoke --dry-run
+python scripts/reproduce.py --config configs/reproduce.local.json --action smoke
+python scripts/reproduce.py --config configs/reproduce.local.json --action full
+```
+
+Smoke evaluates two test images and full evaluates the original test split. Both use the nine configured TensorRT recipes and write separate result directories. For the GSS BUS calibration experiment, use the same checkpoint and add `--seed 1` or `--seed 2` to the full run. Seed 0 is the default. For GMS, compare `int8_variant` values `none` and `concat_aware`. The work cache and results path include the model, dataset, variant, seed and run tag. Each completed run produces metrics, packed predictions and figures.
+
 ## How it works
 
 GET has three parts in sequence. Each one is exported and built as **its own TensorRT engine**,

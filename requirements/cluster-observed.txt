@@ -1,0 +1,7 @@
+# Observed versions in supplied cluster manifests; NOT a complete dependency lock.
+# Python 3.13.16 and driver/GPU must be provisioned separately.
+torch==2.14.1+cu130
+nvidia-modelopt==0.48.0
+tensorrt==11.4.0.106
+onnx==1.21.0
+numpy==2.5.5

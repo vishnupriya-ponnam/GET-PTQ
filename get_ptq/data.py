@@ -23,9 +23,26 @@ SPLIT_FILES = {
 }
 
 
-def split_names(get_root: str, dataset: str, split: str) -> list[str]:
-    with open(os.path.join(get_root, "Dataset", SPLIT_FILES[dataset]), "rb") as f:
-        return list(pickle.load(f)[split]["name_list"])
+def resolve_split_file(get_root: str | None, dataset: str, split_file: str | None = None) -> str:
+    """Single source of truth for the split pickle path (explicit file wins over <get_root>/Dataset/<pkl>)."""
+    if split_file:
+        path = split_file
+    elif get_root:
+        if dataset not in SPLIT_FILES:
+            raise ValueError(f"unknown dataset {dataset!r}; known: {sorted(SPLIT_FILES)}")
+        path = os.path.join(get_root, "Dataset", SPLIT_FILES[dataset])
+    else:
+        raise ValueError("either split_file or get_root must be provided to resolve split names")
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"split file not found: {path}")
+    return path
+
+
+def split_names(get_root: str | None, dataset: str, split: str, split_file: str | None = None) -> list[str]:
+    """Ordered image IDs (strings) of a split. split_file overrides <get_root>/Dataset/<pkl>."""
+    path = resolve_split_file(get_root, dataset, split_file)
+    with open(path, "rb") as f:
+        return [str(n) for n in pickle.load(f)[split]["name_list"]]
 
 
 def load_pair(data_dir: str, name: str):
@@ -39,15 +56,26 @@ def load_pair(data_dir: str, name: str):
     return img, gt
 
 
-def check_dataset(get_root: str, dataset: str, data_dir: str) -> None:
-    """Fail early, with a clear message, if images or masks are missing."""
+def check_dataset(get_root: str | None, dataset: str, data_dir: str, split_file: str | None = None) -> dict:
+    """Fail early on missing files, empty splits, duplicate IDs, or train/test overlap."""
+    ids = {}
     missing = []
     for split in ("train", "test"):
-        for n in split_names(get_root, dataset, split):
+        names = split_names(get_root, dataset, split, split_file)
+        if not names:
+            raise ValueError(f"{dataset}/{split}: split is empty")
+        if len(set(names)) != len(names):
+            raise ValueError(f"{dataset}/{split}: split contains duplicate sample IDs")
+        ids[split] = names
+        for n in names:
             for sub in ("images", "masks"):
                 if not os.path.isfile(os.path.join(data_dir, sub, n + ".png")):
                     missing.append(f"{sub}/{n}.png")
+    overlap = sorted(set(ids["train"]) & set(ids["test"]))
+    if overlap:
+        raise ValueError(f"{dataset}: train and test splits overlap on {len(overlap)} ID(s), e.g. {overlap[:5]}")
     if missing:
         raise FileNotFoundError(
             f"{len(missing)} files missing in {data_dir} (e.g. {missing[:3]}). "
             "Run scripts/prepare_dataset.py on the raw download first.")
+    return ids

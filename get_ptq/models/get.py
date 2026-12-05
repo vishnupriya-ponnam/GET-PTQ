@@ -19,6 +19,9 @@ import torch
 import torch.nn as nn
 import yaml
 
+from .base import ModelAdapter, Stage, TensorSpec, file_identity, three_stage_recipes
+from .sdvae import SDVAE, DecoderPart as _SDDecoder, EncoderPart, load_vae_state
+
 
 def _import_get(get_root: str):
     """Put GET's repo on the path and return its modules."""
@@ -35,30 +38,6 @@ def _import_get(get_root: str):
     return dm, MainPipeline
 
 
-class SDVAE(nn.Module):
-    """Same layout as GET's AutoencoderKL, minus the pytorch-lightning dependency."""
-
-    def __init__(self, dm, ddconfig: dict, embed_dim: int):
-        super().__init__()
-        self.encoder = dm.Encoder(**ddconfig)
-        self.decoder = dm.Decoder(**ddconfig)
-        self.quant_conv = nn.Conv2d(2 * ddconfig["z_channels"], 2 * embed_dim, 1)
-        self.post_quant_conv = nn.Conv2d(embed_dim, ddconfig["z_channels"], 1)
-
-
-class EncoderPart(nn.Module):
-    """image in [-1, 1], (1, 3, 224, 224)  ->  scaled latent mean, (1, 4, 28, 28)."""
-
-    def __init__(self, vae: SDVAE, scale: float):
-        super().__init__()
-        self.encoder, self.quant_conv, self.scale = vae.encoder, vae.quant_conv, float(scale)
-
-    def forward(self, img):
-        moments = self.quant_conv(self.encoder(img))
-        mean, _logvar = torch.chunk(moments, 2, dim=1)
-        return mean * self.scale
-
-
 class ETNPart(nn.Module):
     """image latent (1, 4, 28, 28)  ->  predicted mask latent (1, 4, 28, 28)."""
 
@@ -70,19 +49,14 @@ class ETNPart(nn.Module):
         return self.etn(mu)["out"]
 
 
-class DecoderPart(nn.Module):
-    """predicted mask latent (1, 4, 28, 28)  ->  mask probability in [0, 1], (1, 1, 224, 224)."""
+class DecoderPart(_SDDecoder):
+    """GET decoder: latent clamp enabled (see sdvae.DecoderPart)."""
 
     def __init__(self, vae: SDVAE, scale: float):
-        super().__init__()
-        self.decoder, self.post_quant_conv, self.scale = vae.decoder, vae.post_quant_conv, float(scale)
-
-    def forward(self, mu_pred):
-        z = (mu_pred / self.scale).clamp(-10, 10)
-        seg = self.decoder(self.post_quant_conv(z)).mean(1, keepdim=True).clamp(-1, 1)
-        return ((seg + 1) * 0.5).clamp(0, 1)
+        super().__init__(vae, scale, clamp_latent=True)
 
 
+# --- GET-compatible exports (existing callers import these) -------------------------------------
 PART_NAMES = ("encoder", "etn", "decoder")
 INPUT_SHAPES = {"encoder": (1, 3, 224, 224), "etn": (1, 4, 28, 28), "decoder": (1, 4, 28, 28)}
 
@@ -100,8 +74,14 @@ def load_get(get_root: str, dataset: str, vae_ckpt: str, etn_ckpt: str | None = 
     dataset: one of bus, busi, glas, ham10000, kvasir-instrument (selects GET's
     configs/<dataset>_valid.yaml and Results/valid_<dataset>/best_model.pth).
     """
+    parts, _meta = _load_get_with_meta(get_root, dataset, vae_ckpt, etn_ckpt)
+    return parts
+
+
+def _load_get_with_meta(get_root, dataset, vae_ckpt, etn_ckpt=None):
     dm, MainPipeline = _import_get(get_root)
-    cfg = yaml.safe_load(open(os.path.join(get_root, "configs", f"{dataset}_valid.yaml")))
+    cfg_path = os.path.join(get_root, "configs", f"{dataset}_valid.yaml")
+    cfg = yaml.safe_load(open(cfg_path))
     etn_ckpt = etn_ckpt or os.path.join(get_root, cfg["model_weight"])
 
     etn = MainPipeline(in_channel=cfg["in_channel"], out_channels=cfg["out_channels"],
@@ -112,9 +92,7 @@ def load_get(get_root: str, dataset: str, vae_ckpt: str, etn_ckpt: str | None = 
     vae = SDVAE(dm, dict(vae_cfg["params"]["ddconfig"]), vae_cfg["params"]["embed_dim"])
     state = _load(vae_ckpt)
     state = state.get("state_dict", state)
-    keep = ("encoder.", "decoder.", "quant_conv.", "post_quant_conv.")
-    state = {k: v for k, v in state.items() if k.startswith(keep)}
-    vae.load_state_dict(state, strict=True)  # fails loudly if the VAE file is wrong
+    load_vae_state(vae, state, strict_all_keys=False)
     scale = float(vae_cfg["scale_factor"])
 
     parts = {
@@ -124,4 +102,38 @@ def load_get(get_root: str, dataset: str, vae_ckpt: str, etn_ckpt: str | None = 
     }
     for p in parts.values():
         p.requires_grad_(False)
-    return parts
+    meta = {"config": file_identity(cfg_path), "etn_ckpt": file_identity(etn_ckpt),
+            "vae_ckpt": file_identity(vae_ckpt), "scale": scale}
+    return parts, meta
+
+
+class GETAdapter(ModelAdapter):
+    """GET: SD-VAE encoder -> ETN -> SD-VAE decoder. Binarization: score >= 0.5 (GET's valid.py)."""
+
+    name = "get"
+    threshold_rule = ">=0.5"
+
+    def __init__(self, code_root: str, dataset: str, vae_ckpt: str, ckpt: str | None = None):
+        parts, self.meta = _load_get_with_meta(code_root, dataset, vae_ckpt, ckpt)
+        self.parts = parts
+        self.dataset = dataset
+        f32 = "float32"
+        specs = {
+            "image": TensorSpec("image", INPUT_SHAPES["encoder"], f32),
+            "mu": TensorSpec("mu", INPUT_SHAPES["etn"], f32),
+            "mu_pred": TensorSpec("mu_pred", INPUT_SHAPES["decoder"], f32),
+            "score": TensorSpec("score", (1, 1, 224, 224), f32),
+        }
+        self.stages = [
+            Stage("encoder", parts["encoder"], [specs["image"]], [specs["mu"]]),
+            Stage("etn", parts["etn"], [specs["mu"]], [specs["mu_pred"]]),
+            Stage("decoder", parts["decoder"], [specs["mu_pred"]], [specs["score"]]),
+        ]
+        self.recipes = three_stage_recipes()
+
+    def binarize(self, score):
+        return score >= 0.5
+
+    def identity(self):
+        return {"model": self.name, "dataset": self.dataset, "threshold": self.threshold_rule,
+                "decoder_latent_clamp": [-10, 10], **self.meta}

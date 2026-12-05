@@ -44,6 +44,16 @@ def dice_iou(pred: np.ndarray, gt: np.ndarray):
     return (2 * tp / d_den if d_den else 0.0), (tp / i_den if i_den else 0.0)
 
 
+def require_binary(a: np.ndarray, what: str = "mask") -> None:
+    """Reject any value other than 0/1 (for example an ignore label 255) until masked evaluation is supported."""
+    bad = np.setdiff1d(np.unique(a), (0, 1))
+    if bad.size:
+        raise ValueError(f"{what} has labels outside {{0, 1}}: {bad[:5].tolist()}. "
+                         "Masked evaluation (ignore labels) is not supported by the shared evaluator.")
+
+
 def all_metrics(pred: np.ndarray, gt: np.ndarray) -> dict:
+    require_binary(pred, "prediction")
+    require_binary(gt, "ground truth")
     d, i = dice_iou(pred, gt)
     return {"dice": float(d), "iou": float(i), "hd95": hd95(pred, gt)}
