@@ -1,0 +1,103 @@
+schema_version: 1
+adaptation: "GSS-FF medical adaptation (this work)"   # explicit adaptation; not claimed as GET-paper weights
+
+input:
+  size: [224, 224]
+  canonical_range: [-1.0, 1.0]
+  channel_order: RGB
+  normalize:
+    formula: "((x + 1) / 2 - mean) / std"
+    mean: [0.485, 0.456, 0.406]
+    std: [0.229, 0.224, 0.225]
+
+backbone:
+  type: ResNetV1c
+  depth: 50
+  stem_channels: 64
+  base_channels: 64
+  num_stages: 4
+  out_indices: [0, 1, 2, 3]
+  strides: [1, 2, 1, 1]
+  dilations: [1, 1, 2, 4]
+  contract_dilation: true
+  norm: {type: BN, eps: 1.0e-5, momentum: 0.1}
+  norm_eval: false
+  frozen_stages: -1
+  zero_init_residual: true
+  init: open-mmlab://resnet50_v1c
+
+head:
+  type: GenerativeSegHeadFF
+  loss_weights: {token_ce: 0.8, pixel_ce: 0.2}
+  in_channels: [512, 256, 1024, 2048]
+  in_index: [1, 0, 2, 3]
+  channels: 384
+  indice_channel_index: 1
+  pixel_channel_index: 1
+  indice_seg_channel: 512
+  indice_cls_channel: 2048
+  swin:
+    depth: 2
+    num_heads: 16
+    window: 7
+    ffn_channels: 1024
+    qkv_bias: true
+    drop: 0.0
+    attn_drop: 0.0
+    drop_path: 0.0
+    act: GELU
+    ln_eps: 1.0e-5
+  dropout_ratio: 0.1
+  norm: {type: BN, eps: 1.0e-5, momentum: 0.1}
+  interpolate: {mode: bilinear, align_corners: false}
+  vocab_size: 8192
+  num_classes: 2
+
+tokenizer:
+  type: dalle
+  encoder: encoder.pkl
+  decoder: decoder.pkl
+  use_float16: false
+  rgb_channels: [0, 3]
+  first_layer: {mode: gather, lut_precision: fp32}
+
+palette:
+  semantic: [[0, 0, 0], [255, 255, 255]]
+  ignore: [128, 128, 128]
+  inference_candidates: semantic_only
+
+labels:
+  png_to_semantic: {0: 0, 255: 1}
+  semantic_ids: [0, 1]
+  pixel_ignore: 255
+  token_ignore: 8192
+  train_ignore_fill: pixel_branch_argmax
+  token_ignore_rule: all_64_pixels_of_8x8_block_ignored
+  evaluator_accepts: [0, 1]
+  reconstruction_on_ignore: reject
+
+postprocess:
+  - decode_448
+  - sigmoid_unmap_rgb
+  - nearest_semantic_palette
+  - onehot_bilinear_to_224_no_antialias
+  - argmax
+
+expected_shapes:
+  f0: [256, 56, 56]
+  f1: [512, 28, 28]
+  f2: [1024, 28, 28]
+  f3: [2048, 28, 28]
+  logits: [8192, 56, 56]
+  tokens: [1, 56, 56]
+  rgb: [3, 448, 448]
+  score: [1, 224, 224]
+
+stages:
+  three_stage:
+    backbone: {in: [image], out: [f0, f1, f2, f3]}
+    head: {in: [f0, f1, f2, f3], out: [tokens]}
+    decoder: {in: [tokens], out: [score], float_exceptions: [dalle_decoder.input_lut_fp32]}
+  two_stage_fused_fallback:
+    conditioner: {in: [image], out: [tokens]}
+    decoder: {in: [tokens], out: [score], float_exceptions: [dalle_decoder.input_lut_fp32]}

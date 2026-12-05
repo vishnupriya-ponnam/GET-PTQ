@@ -1,0 +1,86 @@
+schema_version: 1
+adaptation: "Upstream GSS-FF R101 Cityscapes reference configuration (for port parity check)"
+
+input:
+  size: [768, 768]
+  canonical_range: [-1.0, 1.0]
+  channel_order: RGB
+  normalize:
+    formula: "((x + 1) / 2 - mean) / std"
+    mean: [0.485, 0.456, 0.406]
+    std: [0.229, 0.224, 0.225]
+
+backbone:
+  type: ResNetV1c
+  depth: 101
+  stem_channels: 64
+  base_channels: 64
+  num_stages: 4
+  out_indices: [0, 1, 2, 3]
+  strides: [1, 2, 1, 1]
+  dilations: [1, 1, 2, 4]
+  contract_dilation: true
+  norm: {type: BN, eps: 1.0e-5, momentum: 0.1}
+  norm_eval: false
+  frozen_stages: -1
+  zero_init_residual: true
+
+head:
+  type: GenerativeSegHeadFF
+  in_channels: [512, 256, 1024, 2048]
+  in_index: [1, 0, 2, 3]
+  channels: 384
+  indice_channel_index: 1
+  pixel_channel_index: 1
+  indice_seg_channel: 512
+  indice_cls_channel: 2048
+  swin:
+    depth: 6
+    num_heads: 16
+    window: 7
+    ffn_channels: 1024
+    qkv_bias: true
+    drop: 0.0
+    attn_drop: 0.0
+    drop_path: 0.0
+    act: GELU
+    ln_eps: 1.0e-5
+  dropout_ratio: 0.1
+  norm: {type: BN, eps: 1.0e-5, momentum: 0.1}
+  interpolate: {mode: bilinear, align_corners: false}
+  vocab_size: 8192
+  num_classes: 19
+
+palette:
+  semantic:
+    - [128, 64, 128]
+    - [244, 35, 232]
+    - [70, 70, 70]
+    - [102, 102, 156]
+    - [190, 153, 153]
+    - [153, 153, 153]
+    - [250, 170, 30]
+    - [220, 220, 0]
+    - [107, 142, 35]
+    - [152, 251, 152]
+    - [70, 130, 180]
+    - [220, 20, 60]
+    - [255, 0, 0]
+    - [0, 0, 142]
+    - [0, 0, 70]
+    - [0, 60, 100]
+    - [0, 80, 100]
+    - [0, 0, 230]
+    - [119, 11, 32]
+  ignore: [0, 0, 0]
+  inference_candidates: semantic_only
+
+expected_shapes:
+  f0: [256, 192, 192]
+  f1: [512, 96, 96]
+  f2: [1024, 96, 96]
+  f3: [2048, 96, 96]
+  logits: [8192, 192, 192]
+  tokens: [1, 192, 192]
+  rgb: [3, 1536, 1536]
+  score: [19, 768, 768]

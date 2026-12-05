@@ -7,9 +7,17 @@ import pandas as pd
 def summary_table(summary: pd.DataFrame) -> pd.DataFrame:
     """Compact, rounded table: one row per configuration."""
     s = summary.copy()
+    # stage columns sit between "label" and "n_images" (GET: encoder, etn, decoder; GMS: encoder, mapper, decoder)
+    cols = list(s.columns)
+    stages = cols[cols.index("label") + 1:cols.index("n_images")]
+    stage_col = ("Enc / ETN / Dec" if stages == ["encoder", "etn", "decoder"]  # unchanged GET header
+                 else " / ".join(x.capitalize() for x in stages))
+    stage_vals = s[stages[0]].astype(str)
+    for x in stages[1:]:
+        stage_vals = stage_vals + " / " + s[x].astype(str)
     t = pd.DataFrame({
         "Configuration": s["label"],
-        "Enc / ETN / Dec": s["encoder"] + " / " + s["etn"] + " / " + s["decoder"],
+        stage_col: stage_vals,
         "Dice %": (100 * s.dice_mean).map("{:.2f}".format) + " ± " + (100 * s.dice_std).map("{:.2f}".format),
         "IoU %": (100 * s.iou_mean).map("{:.2f}".format),
         "HD95 px": s.hd95_mean.map("{:.2f}".format),
